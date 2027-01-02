@@ -231,9 +231,9 @@ services:
     ports:
       - "5431:5432"
     environment:
-      POSTGRES_USER: user
-      POSTGRES_PASSWORD: user
-      POSTGRES_DB: user
+      POSTGRES_USER: ${POSTGRES_DWH_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_DWH_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DWH_DB}
     volumes:
       - postgres_dwh_data:/var/lib/postgresql/data
 
@@ -243,8 +243,8 @@ services:
     volumes:
       - ./data:/data
     environment:
-      - MINIO_ROOT_USER=minioadmin
-      - MINIO_ROOT_PASSWORD=minioadmin
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
     command: server /data --console-address ":9001"
     ports:
       - "9000:9000"
@@ -257,9 +257,9 @@ services:
       - "8123:8123" # HTTP интерфейс (для Superset и Airflow)
       - "9009:9000" # Native TCP порт (на хосте 9009, чтобы не конфликтовать с MinIO 9000!)
     environment:
-      CLICKHOUSE_DB: dwh
-      CLICKHOUSE_USER: ch_user
-      CLICKHOUSE_PASSWORD: ch_password
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
     volumes:
       - clickhouse_data:/var/lib/clickhouse
@@ -271,7 +271,7 @@ services:
       test:
         [
           "CMD-SHELL",
-          "clickhouse-client --user ch_user --password ch_password -q 'SELECT 1' || exit 1",
+          "clickhouse-client --user ${CLICKHOUSE_USER} --password ${CLICKHOUSE_PASSWORD} -q 'SELECT 1' || exit 1",
         ]
       interval: 10s
       timeout: 5s

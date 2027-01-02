@@ -222,6 +222,70 @@ def load_postgres_to_clickhouse(**context):
     logging.info(f"Витрина dwh.dm_crypto_daily успешно обновлена за {trade_date}")
 
 
+
+def build_clickhouse_analytics_mart(**context):
+    trade_date = context["ds"]
+    today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    if trade_date >= today_utc:
+        return
+
+    ch_conn = BaseHook.get_connection("clickhouse_http")
+
+    query = f"""
+    INSERT INTO dwh.dm_crypto_analytics (
+        ticker, currency_name, base_currency_symbol, trade_date,
+        close_price, turnover_usd, transactions_count,
+        daily_return_pct, volatility_pct,
+        ma_7d_close, mtd_turnover_usd, prev_day_close, loaded_at
+    )
+    SELECT
+        ticker,
+        currency_name,
+        base_currency_symbol,
+        trade_date,
+        close_price,
+        turnover_usd,
+        transactions_count,
+        daily_return_pct,
+        volatility_pct,
+        round(avg(close_price) OVER (
+            PARTITION BY ticker ORDER BY trade_date
+            ROWS BETWEEN 6 PRECEDING AND CURRENT ROW
+        ), 6) AS ma_7d_close,
+        round(sum(turnover_usd) OVER (
+            PARTITION BY ticker, toYYYYMM(trade_date) ORDER BY trade_date
+            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+        ), 2) AS mtd_turnover_usd,
+        lagInFrame(close_price, 1, close_price) OVER (
+            PARTITION BY ticker ORDER BY trade_date
+            ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
+        ) AS prev_day_close,
+        now() AS loaded_at
+    FROM (
+        SELECT
+            ticker, currency_name, base_currency_symbol, trade_date,
+            toFloat64(close_price) AS close_price,
+            toFloat64(close_price * volume) AS turnover_usd,
+            transactions_count, daily_return_pct, volatility_pct
+        FROM dwh.dm_crypto_daily FINAL
+        WHERE trade_date >= toStartOfMonth(toDate('{trade_date}')) - INTERVAL 7 DAY
+          AND trade_date <= toDate('{trade_date}')
+    )
+    QUALIFY trade_date = toDate('{trade_date}');
+    """
+
+    ch_url = f"{ch_conn.host.rstrip('/')}:{ch_conn.port or 8123}/"
+    response = requests.post(
+        ch_url,
+        params={"database": "dwh"},
+        data=query.encode("utf-8"),
+        auth=(ch_conn.login, ch_conn.password),
+        timeout=30,
+    )
+    response.raise_for_status()
+    logging.info(f"Аналитическая витрина dwh.dm_crypto_analytics рассчитана за {trade_date}")
+
+
 default_args = {
     "owner": "airflow",
     "retries": 3,
@@ -255,6 +319,11 @@ with DAG(
         python_callable=load_postgres_to_clickhouse,
     )
 
+    build_mart = PythonOperator(
+        task_id="build_clickhouse_analytics_mart",
+        python_callable=build_clickhouse_analytics_mart,
+    )
+
     end = EmptyOperator(task_id="end")
 
-    start >> extract_bars >> load_bars_pg >> load_ch >>  end
+    start >> extract_bars >> load_bars_pg >> load_ch >>  build_mart >> end
